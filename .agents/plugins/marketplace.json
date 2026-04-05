@@ -1,0 +1,20 @@
+{
+  "name": "descript-local",
+  "interface": {
+    "displayName": "Descript Local"
+  },
+  "plugins": [
+    {
+      "name": "descript",
+      "source": {
+        "source": "local",
+        "path": "./plugins/descript"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

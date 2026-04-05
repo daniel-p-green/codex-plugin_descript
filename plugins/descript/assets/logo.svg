@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 96" role="img" aria-label="Descript community plugin logo">
+  <rect width="420" height="96" rx="18" fill="#651A39"/>
+  <g fill="#FFF4F8">
+    <path d="M28 24h18c24 0 42 11 42 24S70 72 46 72H28V24Zm18 34c14 0 24-4 24-10s-10-10-24-10h-2v20h2Z"/>
+    <path d="M99 24h18v48H99z"/>
+    <path d="M137 24h51v14h-33v5h28v13h-28v16h-18z"/>
+    <path d="M197 24h18v48h-18z"/>
+    <path d="M226 24h18l21 25V24h18v48h-18l-21-25v25h-18z"/>
+    <path d="M293 24h20l12 19 12-19h20l-23 34v14h-18V58z"/>
+  </g>
+  <circle cx="381" cy="48" r="16" fill="#FF8CC0"/>
+</svg>

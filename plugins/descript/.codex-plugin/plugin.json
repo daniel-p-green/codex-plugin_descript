@@ -1,0 +1,43 @@
+{
+  "name": "descript",
+  "version": "5.0.0",
+  "description": "Community Codex plugin for Descript's official MCP plus a local bridge for the documented REST API.",
+  "author": {
+    "name": "Daniel Green"
+  },
+  "homepage": "https://www.descript.com/api",
+  "license": "MIT",
+  "keywords": [
+    "descript",
+    "mcp",
+    "video-editing",
+    "underlord",
+    "media",
+    "automation"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Descript",
+    "shortDescription": "Descript workflows for Codex, from first-run setup to full API control.",
+    "longDescription": "Community Codex plugin for Descript that bundles the official OAuth-backed MCP endpoint, a local bridge for the documented REST API, and a beginner setup wizard for token-based workflows.",
+    "developerName": "Daniel Green",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://www.descript.com/api",
+    "privacyPolicyURL": "https://www.descript.com/privacy",
+    "termsOfServiceURL": "https://www.descript.com/terms",
+    "defaultPrompt": [
+      "Help me set up Descript in Codex",
+      "Import this hosted video into Descript",
+      "Publish my Descript project"
+    ],
+    "brandColor": "#651A39",
+    "composerIcon": "./assets/icon.svg",
+    "logo": "./assets/logo.svg",
+    "screenshots": []
+  }
+}

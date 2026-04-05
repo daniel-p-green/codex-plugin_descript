@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "descript_official": {
+      "type": "http",
+      "url": "https://api.descript.com/v2/mcp",
+      "note": "Official Descript MCP server. Uses OAuth in supported clients and is the preferred surface for normal conversational Descript workflows."
+    },
+    "descript_api_bridge": {
+      "command": "python3",
+      "args": [
+        "-u",
+        "./scripts/descript_api_mcp.py"
+      ],
+      "cwd": "./",
+      "env": {
+        "PYTHONUNBUFFERED": "1"
+      },
+      "note": "Local stdio MCP bridge for the documented Descript REST API. Reads DESCRIPT_API_TOKEN from env or ~/.config/descript-codex-plugin/config.json."
+    }
+  }
+}
