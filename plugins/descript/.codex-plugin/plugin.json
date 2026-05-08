@@ -1,6 +1,6 @@
 {
   "name": "descript",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "description": "Community Codex plugin for Descript's official MCP plus a local bridge for the documented REST API.",
   "author": {
     "name": "Daniel Green"
@@ -38,6 +38,9 @@
     "brandColor": "#651A39",
     "composerIcon": "./assets/icon.svg",
     "logo": "./assets/logo.svg",
-    "screenshots": []
+    "screenshots": [
+      "./assets/screenshots/safe-workflows.svg",
+      "./assets/screenshots/advanced-tools.svg"
+    ]
   }
 }

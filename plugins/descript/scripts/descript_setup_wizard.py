@@ -20,7 +20,9 @@ from descript_api_common import (
 
 NEXT_PROMPTS = [
     "List my recent Descript jobs and explain what is still running.",
+    "Draft an Underlord prompt for this edit using action, context, tone, format, and constraints.",
     "Import this hosted video into Descript with confirm=true and wait for completion.",
+    "Import this local media file into Descript with confirm=true and wait for completion.",
     "Remove filler words from project PROJECT_ID with confirm=true and wait for completion.",
 ]
 
@@ -63,7 +65,7 @@ def explain_surface_choice() -> None:
 
 
 def print_next_prompts() -> None:
-    print("Your next 3 prompts:")
+    print("Your next prompts:")
     for prompt in NEXT_PROMPTS:
         print(f"- {prompt}")
 
@@ -142,9 +144,13 @@ def run_setup(args: argparse.Namespace, config_path: Path) -> int:
     print(f"Bridge check: {'passed' if tested else 'skipped'} ({bridge_message})")
     print()
     print("Next steps:")
+    print("- Canonical walkthrough: docs/tutorials/beginner-setup.md")
     print("- Run: python3 plugins/descript/scripts/validate_plugin.py")
+    print("- Run: python3 plugins/descript/scripts/descript_live_read_check.py")
     print("- Safe first prompt: List my recent Descript jobs.")
+    print("- Prompt helper: Draft an Underlord prompt with action, context, tone, format, and constraints.")
     print("- First import prompt: Import this hosted video into Descript with confirm=true.")
+    print("- Local import prompt: Import this local media file into Descript with confirm=true.")
     print("- First edit prompt: Remove filler words from project PROJECT_ID with confirm=true.")
     print()
     print_next_prompts()

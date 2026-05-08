@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlparse
 
@@ -18,8 +18,10 @@ from descript_api_common import (  # noqa: E402
     DescriptApiError,
     extract_job_id,
     extract_job_status,
+    infer_content_type,
     load_api_token,
     pretty_json,
+    upload_file_to_signed_url,
 )
 
 
@@ -28,17 +30,128 @@ SERVER_NAME = "descript-api-bridge"
 SERVER_VERSION = PLUGIN_VERSION
 DEFAULT_POLL_INTERVAL_SECONDS = 5.0
 DEFAULT_TIMEOUT_SECONDS = 300.0
+READ_ONLY_TOOL_NAMES = {
+    "draft_underlord_prompt",
+    "wait_for_job",
+    "summarize_recent_jobs",
+    "list_jobs",
+    "get_job",
+    "list_projects",
+    "get_project",
+    "get_api_status",
+    "get_published_project",
+}
+BOUNDED_WRITE_TOOL_NAMES = {
+    "import_media_url",
+    "import_local_file",
+    "run_underlord_prompt",
+    "remove_filler_words",
+    "apply_studio_sound",
+    "publish_project_simple",
+    "import_project_media",
+    "prompt_project_agent",
+    "publish_project",
+    "cancel_job",
+    "create_import_url",
+}
+ADVANCED_TOOL_NAMES = {"raw_api_request"}
+HELPER_TOOL_NAMES = {
+    "draft_underlord_prompt",
+    "import_media_url",
+    "import_local_file",
+    "run_underlord_prompt",
+    "remove_filler_words",
+    "apply_studio_sound",
+    "publish_project_simple",
+    "wait_for_job",
+    "summarize_recent_jobs",
+}
+SENSITIVE_OUTPUT_KEY_FRAGMENTS = (
+    "token",
+    "authorization",
+    "password",
+    "secret",
+    "api_key",
+    "trace",
+    "request_id",
+    "session",
+    "debug",
+    "upload_url",
+)
 TOOL_ALIASES = {
     "agent_edit": "prompt_project_agent",
     "import_media": "import_project_media",
     "publish_project_media": "publish_project",
 }
 
+
+def tool_annotations(*, read_only: bool, open_world: bool = False, destructive: bool = False) -> dict[str, bool]:
+    if read_only:
+        return {"readOnlyHint": True, "openWorldHint": False, "destructiveHint": False}
+    return {
+        "readOnlyHint": False,
+        "openWorldHint": open_world,
+        "destructiveHint": destructive,
+    }
+
+
+def build_tool(
+    *,
+    name: str,
+    description: str,
+    input_schema: dict[str, Any],
+    read_only: bool,
+    open_world: bool = False,
+    destructive: bool = False,
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "description": description,
+        "annotations": tool_annotations(
+            read_only=read_only,
+            open_world=open_world,
+            destructive=destructive,
+        ),
+        "inputSchema": input_schema,
+    }
+
+
 TOOLS = [
-    {
-        "name": "import_media_url",
-        "description": "Beginner helper. Import one hosted media URL into Descript. Returns a dry-run summary unless confirm=true.",
-        "inputSchema": {
+    build_tool(
+        name="draft_underlord_prompt",
+        description=(
+            "Safe helper. Drafts a clear Underlord prompt from Descript-style prompt elements: action, context, "
+            "tone, format, constraints, and optional project context references such as scenes, script passages, "
+            "layers, files, speakers, or timestamps. Read-only; no Descript project state is modified."
+        ),
+        read_only=True,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "action": {"type": "string"},
+                "context": {"type": "string"},
+                "tone": {"type": "string"},
+                "format": {"type": "string"},
+                "constraints": {"type": "string"},
+                "project_context": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "iteration_note": {"type": "string"},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    ),
+    build_tool(
+        name="import_media_url",
+        description=(
+            "Safe helper. Starts a hosted-media import job and creates a simple composition in the target "
+            "Descript project. Returns a dry-run preview unless confirm=true. Side effect: creates project "
+            "media/composition records and may consume media minutes. Retry only when you intend to start a new import job."
+        ),
+        read_only=False,
+        input_schema={
             "type": "object",
             "properties": {
                 "project_id": {"type": "string"},
@@ -53,11 +166,43 @@ TOOLS = [
             "required": ["media_url"],
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "remove_filler_words",
-        "description": "Beginner helper. Ask Underlord to remove filler words from a project. Returns a dry-run summary unless confirm=true.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="import_local_file",
+        description=(
+            "Safe helper. Starts a direct-upload import job for one local media file, uploads the file to Descript's "
+            "signed storage URL, and creates a simple composition. Returns a dry-run preview unless confirm=true. "
+            "Side effect: uploads local media, creates project media/composition records, and may consume media minutes. "
+            "Retry only when you intend to start a new import job."
+        ),
+        read_only=False,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "project_name": {"type": "string"},
+                "file_path": {"type": "string"},
+                "display_name": {"type": "string"},
+                "content_type": {"type": "string"},
+                "language": {"type": "string"},
+                "confirm": {"type": "boolean"},
+                "wait_for_completion": {"type": "boolean"},
+                "poll_interval_seconds": {"type": "number", "minimum": 0.25},
+                "timeout_seconds": {"type": "number", "minimum": 1},
+            },
+            "required": ["file_path"],
+            "additionalProperties": False,
+        },
+    ),
+    build_tool(
+        name="remove_filler_words",
+        description=(
+            "Safe helper. Starts an Underlord edit job to remove filler words from a project. Returns a dry-run "
+            "preview unless confirm=true. Side effect: modifies the target project and may consume AI credits. "
+            "Retry only when you intend to start another edit job."
+        ),
+        read_only=False,
+        input_schema={
             "type": "object",
             "properties": {
                 "project_id": {"type": "string"},
@@ -69,11 +214,16 @@ TOOLS = [
             "required": ["project_id"],
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "apply_studio_sound",
-        "description": "Beginner helper. Ask Underlord to apply Studio Sound to a project. Returns a dry-run summary unless confirm=true.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="apply_studio_sound",
+        description=(
+            "Safe helper. Starts an Underlord edit job to apply Studio Sound to project audio. Returns a dry-run "
+            "preview unless confirm=true. Side effect: modifies the target project and may consume AI credits. "
+            "Retry only when you intend to start another edit job."
+        ),
+        read_only=False,
+        input_schema={
             "type": "object",
             "properties": {
                 "project_id": {"type": "string"},
@@ -85,11 +235,48 @@ TOOLS = [
             "required": ["project_id"],
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "publish_project_simple",
-        "description": "Beginner helper. Publish a project with safe defaults. Returns a dry-run summary unless confirm=true.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="run_underlord_prompt",
+        description=(
+            "Safe helper. Drafts and starts a custom Underlord edit job from Descript-style prompt elements: action, "
+            "context, tone, format, constraints, and optional project context references. Returns a dry-run preview "
+            "unless confirm=true. Side effect: launches an AI edit job that can modify the target project and may "
+            "consume AI credits. Retry only when you intend to start another edit job."
+        ),
+        read_only=False,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "action": {"type": "string"},
+                "context": {"type": "string"},
+                "tone": {"type": "string"},
+                "format": {"type": "string"},
+                "constraints": {"type": "string"},
+                "project_context": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "iteration_note": {"type": "string"},
+                "confirm": {"type": "boolean"},
+                "wait_for_completion": {"type": "boolean"},
+                "poll_interval_seconds": {"type": "number", "minimum": 0.25},
+                "timeout_seconds": {"type": "number", "minimum": 1},
+            },
+            "required": ["project_id", "action"],
+            "additionalProperties": False,
+        },
+    ),
+    build_tool(
+        name="publish_project_simple",
+        description=(
+            "Safe helper. Starts a publish job with common defaults for a Descript project. Returns a dry-run "
+            "preview unless confirm=true. Side effect: creates a new publish/render job and may consume media "
+            "minutes. Retry only when you intend to publish again."
+        ),
+        read_only=False,
+        input_schema={
             "type": "object",
             "properties": {
                 "project_id": {"type": "string"},
@@ -104,11 +291,15 @@ TOOLS = [
             "required": ["project_id"],
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "wait_for_job",
-        "description": "Beginner helper. Poll a Descript job and return a compact status summary.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="wait_for_job",
+        description=(
+            "Safe helper. Poll a Descript job and return a compact status summary. Read-only lookup; no project "
+            "state is modified. Use this after a known job_id exists."
+        ),
+        read_only=True,
+        input_schema={
             "type": "object",
             "properties": {
                 "job_id": {"type": "string"},
@@ -118,11 +309,15 @@ TOOLS = [
             "required": ["job_id"],
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "summarize_recent_jobs",
-        "description": "Beginner helper. Summarize recent Descript jobs in a human-readable form.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="summarize_recent_jobs",
+        description=(
+            "Safe helper. List recent Descript jobs in a compact human-readable format. Read-only lookup; no "
+            "project state is modified."
+        ),
+        read_only=True,
+        input_schema={
             "type": "object",
             "properties": {
                 "project_id": {"type": "string"},
@@ -130,11 +325,15 @@ TOOLS = [
             },
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "import_project_media",
-        "description": "POST /jobs/import/project_media. Import hosted media into a Descript project.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="import_project_media",
+        description=(
+            "Direct API tool. Starts POST /jobs/import/project_media with the supplied payload. Side effect: "
+            "creates an import job in Descript and may consume media minutes. Use the helper tool when you do not need payload-level control."
+        ),
+        read_only=False,
+        input_schema={
             "type": "object",
             "properties": {
                 "payload": {"type": "object", "additionalProperties": True},
@@ -145,11 +344,15 @@ TOOLS = [
             "required": ["payload"],
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "prompt_project_agent",
-        "description": "POST /jobs/agent. Run a Descript AI agent edit against a project.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="prompt_project_agent",
+        description=(
+            "Direct API tool. Starts POST /jobs/agent with a caller-supplied payload. Side effect: launches an AI "
+            "edit job that can modify the target project and consume AI credits. Use helper tools first when they match the requested edit."
+        ),
+        read_only=False,
+        input_schema={
             "type": "object",
             "properties": {
                 "payload": {"type": "object", "additionalProperties": True},
@@ -160,11 +363,15 @@ TOOLS = [
             "required": ["payload"],
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "publish_project",
-        "description": "POST /jobs/publish. Publish a Descript project and optionally wait for completion.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="publish_project",
+        description=(
+            "Direct API tool. Starts POST /jobs/publish with a caller-supplied payload. Side effect: launches a "
+            "publish/render job that may create a new output artifact and consume media minutes. Use publish_project_simple for the common case."
+        ),
+        read_only=False,
+        input_schema={
             "type": "object",
             "properties": {
                 "payload": {"type": "object", "additionalProperties": True},
@@ -175,11 +382,15 @@ TOOLS = [
             "required": ["payload"],
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "list_jobs",
-        "description": "GET /jobs. List recent Descript jobs for the current drive.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="list_jobs",
+        description=(
+            "Direct API tool. Read-only GET /jobs lookup for recent Descript jobs in the current drive. No "
+            "project state is modified."
+        ),
+        read_only=True,
+        input_schema={
             "type": "object",
             "properties": {
                 "project_id": {"type": "string"},
@@ -191,60 +402,126 @@ TOOLS = [
             },
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "get_job",
-        "description": "GET /jobs/{job_id}. Fetch a single Descript job by ID.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="get_job",
+        description=(
+            "Direct API tool. Read-only GET /jobs/{job_id} lookup for a single Descript job. No project state is modified."
+        ),
+        read_only=True,
+        input_schema={
             "type": "object",
             "properties": {"job_id": {"type": "string"}},
             "required": ["job_id"],
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "cancel_job",
-        "description": "DELETE /jobs/{job_id}. Cancel a Descript job.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="list_projects",
+        description=(
+            "Direct API tool. Read-only GET /projects lookup for projects in the token's Descript drive, with optional "
+            "name, folder, owner, date, sort, cursor, and limit filters. No project state is modified."
+        ),
+        read_only=True,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "folder_path": {"type": "string"},
+                "created_by": {"type": "string"},
+                "created_after": {"type": "string"},
+                "created_before": {"type": "string"},
+                "updated_after": {"type": "string"},
+                "updated_before": {"type": "string"},
+                "sort": {"type": "string", "enum": ["name", "created_at", "updated_at", "last_viewed_at"]},
+                "direction": {"type": "string", "enum": ["asc", "desc"]},
+                "cursor": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+            },
+            "additionalProperties": False,
+        },
+    ),
+    build_tool(
+        name="get_project",
+        description=(
+            "Direct API tool. Read-only GET /projects/{project_id} lookup for media files and compositions in a "
+            "Descript project. Use this before editing or publishing a specific composition. No project state is modified."
+        ),
+        read_only=True,
+        input_schema={
+            "type": "object",
+            "properties": {"project_id": {"type": "string"}},
+            "required": ["project_id"],
+            "additionalProperties": False,
+        },
+    ),
+    build_tool(
+        name="cancel_job",
+        description=(
+            "Direct API tool. Sends DELETE /jobs/{job_id} to cancel a Descript job. Side effect: attempts to stop "
+            "the in-flight job. Retry only if you intend to send another cancellation request."
+        ),
+        read_only=False,
+        input_schema={
             "type": "object",
             "properties": {"job_id": {"type": "string"}},
             "required": ["job_id"],
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "get_api_status",
-        "description": "GET /status. Read the documented Descript API status endpoint.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="get_api_status",
+        description=(
+            "Direct API tool. Read-only GET /status lookup for the documented Descript API status endpoint. No "
+            "project state is modified."
+        ),
+        read_only=True,
+        input_schema={
             "type": "object",
             "properties": {},
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "get_published_project",
-        "description": "GET /published_projects/{publishedProjectSlug}. Fetch published project metadata.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="get_published_project",
+        description=(
+            "Direct API tool. Read-only GET /published_projects/{publishedProjectSlug} lookup for published project "
+            "metadata. No project state is modified."
+        ),
+        read_only=True,
+        input_schema={
             "type": "object",
             "properties": {"published_project_slug": {"type": "string"}},
             "required": ["published_project_slug"],
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "create_import_url",
-        "description": "POST /edit_in_descript/schema. Build an Edit in Descript import URL from JSON schema.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="create_import_url",
+        description=(
+            "Direct API tool. Sends POST /edit_in_descript/schema to build a one-time Edit in Descript import URL "
+            "from the supplied schema. Side effect: creates a short-lived import link scoped to the payload."
+        ),
+        read_only=False,
+        input_schema={
             "type": "object",
             "properties": {"payload": {"type": "object", "additionalProperties": True}},
             "required": ["payload"],
             "additionalProperties": False,
         },
-    },
-    {
-        "name": "raw_api_request",
-        "description": "Advanced escape hatch for the documented Descript REST API under https://descriptapi.com/v1.",
-        "inputSchema": {
+    ),
+    build_tool(
+        name="raw_api_request",
+        description=(
+            "Advanced and unstable escape hatch. Sends a documented GET/POST/DELETE request to the Descript REST "
+            "API under https://descriptapi.com/v1 with full caller-supplied path/query/payload control. Side effect: "
+            "depends on method and path, may create/update/cancel resources, and may return raw API payloads. "
+            "Not recommended for normal users."
+        ),
+        read_only=False,
+        open_world=True,
+        destructive=True,
+        input_schema={
             "type": "object",
             "properties": {
                 "method": {"type": "string", "enum": ["GET", "POST", "DELETE"]},
@@ -255,7 +532,7 @@ TOOLS = [
             "required": ["method", "path"],
             "additionalProperties": False,
         },
-    },
+    ),
 ]
 
 
@@ -263,9 +540,18 @@ def validate_hosted_media_url(media_url: str) -> str:
     parsed = urlparse(media_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise DescriptApiError(
-            "media_url must be a hosted http(s) URL that Descript can download. Local file paths are not supported."
+            "media_url must be a hosted http(s) URL that Descript can download. Use import_local_file for local paths."
         )
     return media_url
+
+
+def resolve_local_file(file_path: str) -> Path:
+    path = Path(file_path).expanduser()
+    if not path.exists():
+        raise DescriptApiError(f"Local media file does not exist: {path}")
+    if not path.is_file():
+        raise DescriptApiError(f"Local media path is not a file: {path}")
+    return path
 
 
 def infer_display_name(media_url: str, display_name: str | None = None) -> str:
@@ -295,6 +581,111 @@ def build_import_media_url_payload(
     return payload
 
 
+def build_import_local_file_payload(
+    *,
+    project_id: str | None,
+    file_path: str,
+    display_name: str | None = None,
+    project_name: str | None = None,
+    content_type: str | None = None,
+    language: str | None = None,
+) -> dict[str, Any]:
+    path = resolve_local_file(file_path)
+    media_name = display_name or path.name
+    media_item: dict[str, Any] = {
+        "content_type": infer_content_type(path, content_type),
+        "file_size": path.stat().st_size,
+    }
+    if language:
+        media_item["language"] = language
+
+    composition_name = PurePosixPath(media_name).stem or media_name
+    payload: dict[str, Any] = {
+        "add_media": {media_name: media_item},
+        "add_compositions": [{"name": composition_name, "clips": [{"media": media_name}]}],
+    }
+    if project_id:
+        payload["project_id"] = project_id
+    else:
+        payload["project_name"] = project_name or f"Imported {composition_name}"
+    return payload
+
+
+def get_upload_url(response_payload: dict[str, Any], media_name: str) -> str:
+    upload_urls = response_payload.get("upload_urls")
+    if not isinstance(upload_urls, dict):
+        raise DescriptApiError("Descript did not return signed upload URLs for the local file import.")
+
+    upload_entry = upload_urls.get(media_name)
+    if not isinstance(upload_entry, dict):
+        raise DescriptApiError(f"Descript did not return a signed upload URL for {media_name}.")
+
+    upload_url = upload_entry.get("upload_url")
+    if not isinstance(upload_url, str) or not upload_url:
+        raise DescriptApiError(f"Descript returned an invalid signed upload URL for {media_name}.")
+    return upload_url
+
+
+def build_underlord_prompt(
+    *,
+    action: str,
+    context: str | None = None,
+    tone: str | None = None,
+    output_format: str | None = None,
+    constraints: str | None = None,
+    project_context: list[str] | None = None,
+    iteration_note: str | None = None,
+) -> str:
+    sections = [f"Action: {action.strip()}"]
+    optional_sections = (
+        ("Context", context),
+        ("Tone", tone),
+        ("Format", output_format),
+        ("Constraints", constraints),
+    )
+    for label, value in optional_sections:
+        if isinstance(value, str) and value.strip():
+            sections.append(f"{label}: {value.strip()}")
+
+    cleaned_context = [item.strip() for item in project_context or [] if isinstance(item, str) and item.strip()]
+    if cleaned_context:
+        sections.append("Project context to use: " + "; ".join(cleaned_context))
+
+    if isinstance(iteration_note, str) and iteration_note.strip():
+        sections.append(f"Iteration note: {iteration_note.strip()}")
+
+    return "\n".join(sections)
+
+
+def summarize_underlord_prompt(arguments: dict[str, Any]) -> dict[str, Any]:
+    prompt = build_underlord_prompt(
+        action=arguments["action"],
+        context=arguments.get("context"),
+        tone=arguments.get("tone"),
+        output_format=arguments.get("format"),
+        constraints=arguments.get("constraints"),
+        project_context=arguments.get("project_context"),
+        iteration_note=arguments.get("iteration_note"),
+    )
+    return {
+        "prompt": prompt,
+        "prompt_elements": {
+            "action": arguments["action"],
+            "context": arguments.get("context"),
+            "tone": arguments.get("tone"),
+            "format": arguments.get("format"),
+            "constraints": arguments.get("constraints"),
+            "project_context": arguments.get("project_context") or [],
+            "iteration_note": arguments.get("iteration_note"),
+        },
+        "underlord_context_tip": (
+            "For the official Descript MCP or in-app Underlord, attach relevant scenes, script selections, "
+            "layers, files, speakers, or timestamps when available."
+        ),
+        "iteration_tip": "If the result is close, ask for a small adjustment; if it did too much, tell Underlord what to keep and what to remove.",
+    }
+
+
 def build_write_dry_run_summary(
     *,
     helper_name: str,
@@ -317,6 +708,26 @@ def build_write_dry_run_summary(
     }
 
 
+def key_looks_sensitive(key: str) -> bool:
+    normalized = key.lower()
+    if normalized == "headers" or normalized.startswith("internal_"):
+        return True
+    return any(fragment in normalized for fragment in SENSITIVE_OUTPUT_KEY_FRAGMENTS)
+
+
+def scrub_helper_payload(value: Any) -> Any:
+    if isinstance(value, dict):
+        scrubbed: dict[str, Any] = {}
+        for key, item in value.items():
+            if key_looks_sensitive(str(key)):
+                continue
+            scrubbed[key] = scrub_helper_payload(item)
+        return scrubbed
+    if isinstance(value, list):
+        return [scrub_helper_payload(item) for item in value]
+    return value
+
+
 def summarize_wait_for_job_result(wait_result: dict[str, Any]) -> dict[str, Any]:
     job = wait_result.get("job") or {}
     status = wait_result.get("status") or extract_job_status(job)
@@ -336,7 +747,7 @@ def summarize_wait_for_job_result(wait_result: dict[str, Any]) -> dict[str, Any]
         "project_url": job.get("project_url"),
         "agent_response": (job.get("result") or {}).get("agent_response"),
         "next_step": next_step,
-        "raw_job": job,
+        "raw_job": scrub_helper_payload(job),
     }
 
 
@@ -365,6 +776,26 @@ def summarize_recent_jobs_result(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def summarize_projects_result(payload: dict[str, Any]) -> dict[str, Any]:
+    projects = payload.get("data") or []
+    normalized_projects = []
+    for project in projects:
+        normalized_projects.append(
+            {
+                "project_id": project.get("id"),
+                "name": project.get("name"),
+                "folder_path": project.get("folder_path"),
+                "created_at": project.get("created_at"),
+                "updated_at": project.get("updated_at"),
+            }
+        )
+    return {
+        "total_projects": len(normalized_projects),
+        "projects": normalized_projects,
+        "next_cursor": (payload.get("pagination") or {}).get("next_cursor"),
+    }
+
+
 def summarize_write_result(
     *,
     helper_name: str,
@@ -384,7 +815,7 @@ def summarize_write_result(
         "project_url": response_payload.get("project_url"),
         "next_step": next_step,
         "wait": wait_result,
-        "raw_response": response_payload,
+        "raw_response": scrub_helper_payload(response_payload),
     }
 
 
@@ -436,11 +867,18 @@ def tool_result(payload: Any, *, is_error: bool = False) -> dict[str, Any]:
     return result
 
 
-def require_api_client() -> DescriptApiClient:
+def helper_tool_result(payload: Any, *, is_error: bool = False) -> dict[str, Any]:
+    return tool_result(scrub_helper_payload(payload), is_error=is_error)
+
+
+def require_api_client(tool_name: str) -> DescriptApiClient:
     token = load_api_token()
     if not token:
         raise DescriptApiError(
-            "No Descript API token is configured. Run python3 plugins/descript/scripts/descript_setup_wizard.py setup or set DESCRIPT_API_TOKEN."
+            f"`{tool_name}` requires a Descript API token for `descript_api_bridge`. "
+            "Use `descript_official` for OAuth-backed conversational work, or run "
+            "python3 plugins/descript/scripts/descript_setup_wizard.py setup (or set DESCRIPT_API_TOKEN) "
+            "to unlock the local REST bridge."
         )
     return DescriptApiClient(token)
 
@@ -489,6 +927,9 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
     arguments = arguments or {}
     canonical_name = TOOL_ALIASES.get(name, name)
 
+    if canonical_name == "draft_underlord_prompt":
+        return helper_tool_result(summarize_underlord_prompt(arguments))
+
     if canonical_name == "import_media_url":
         payload = build_import_media_url_payload(
             project_id=arguments.get("project_id"),
@@ -497,7 +938,7 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
             display_name=arguments.get("display_name"),
         )
         if not arguments.get("confirm", False):
-            return tool_result(
+            return helper_tool_result(
                 build_write_dry_run_summary(
                     helper_name=canonical_name,
                     project_id=arguments.get("project_id"),
@@ -507,9 +948,9 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
                     request_payload=payload,
                 )
             )
-        client = require_api_client()
+        client = require_api_client(canonical_name)
         response = client.import_project_media(payload)
-        return tool_result(
+        return helper_tool_result(
             summarize_write_result(
                 helper_name=canonical_name,
                 action_summary="Started an import job for the hosted media URL.",
@@ -518,11 +959,82 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
             )
         )
 
+    if canonical_name == "import_local_file":
+        local_path = resolve_local_file(arguments["file_path"])
+        media_name = arguments.get("display_name") or local_path.name
+        content_type = infer_content_type(local_path, arguments.get("content_type"))
+        payload = build_import_local_file_payload(
+            project_id=arguments.get("project_id"),
+            project_name=arguments.get("project_name"),
+            file_path=str(local_path),
+            display_name=media_name,
+            content_type=content_type,
+            language=arguments.get("language"),
+        )
+        if not arguments.get("confirm", False):
+            return helper_tool_result(
+                build_write_dry_run_summary(
+                    helper_name=canonical_name,
+                    project_id=arguments.get("project_id"),
+                    action_summary="Upload one local media file into Descript and create a simple composition for it.",
+                    wait_for_completion=bool(arguments.get("wait_for_completion", False)),
+                    cost_notice="Direct uploads can consume media minutes. The file is not uploaded until confirm=true.",
+                    request_payload={
+                        "file_path": str(local_path),
+                        "file_size": local_path.stat().st_size,
+                        "content_type": content_type,
+                        "descript_request": payload,
+                    },
+                )
+            )
+        client = require_api_client(canonical_name)
+        response = client.import_project_media(payload)
+        upload_summary = upload_file_to_signed_url(
+            upload_url=get_upload_url(response, media_name),
+            file_path=local_path,
+            content_type=content_type,
+        )
+        summary = summarize_write_result(
+            helper_name=canonical_name,
+            action_summary="Started a direct-upload import job and uploaded the local media file.",
+            response_payload=response,
+            wait_result=poll_if_requested(client, response_payload=response, arguments=arguments),
+        )
+        summary["upload"] = upload_summary
+        return helper_tool_result(summary)
+
+    if canonical_name == "run_underlord_prompt":
+        prompt_summary = summarize_underlord_prompt(arguments)
+        payload = {"project_id": arguments["project_id"], "prompt": prompt_summary["prompt"]}
+        if not arguments.get("confirm", False):
+            return helper_tool_result(
+                build_write_dry_run_summary(
+                    helper_name=canonical_name,
+                    project_id=arguments["project_id"],
+                    action_summary="Ask Underlord to run a custom edit using a structured prompt.",
+                    wait_for_completion=bool(arguments.get("wait_for_completion", False)),
+                    request_payload={
+                        "descript_request": payload,
+                        "prompt_guidance": prompt_summary,
+                    },
+                )
+            )
+        client = require_api_client(canonical_name)
+        response = client.prompt_project_agent(payload)
+        summary = summarize_write_result(
+            helper_name=canonical_name,
+            action_summary="Started a custom Underlord edit job from a structured prompt.",
+            response_payload=response,
+            wait_result=poll_if_requested(client, response_payload=response, arguments=arguments),
+        )
+        summary["prompt"] = prompt_summary
+        return helper_tool_result(summary)
+
     if canonical_name == "remove_filler_words":
         project_id = arguments["project_id"]
         payload = {"project_id": project_id, "prompt": "Remove filler words from the project."}
         if not arguments.get("confirm", False):
-            return tool_result(
+            return helper_tool_result(
                 build_write_dry_run_summary(
                     helper_name=canonical_name,
                     project_id=project_id,
@@ -531,9 +1043,9 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
                     request_payload=payload,
                 )
             )
-        client = require_api_client()
+        client = require_api_client(canonical_name)
         response = client.prompt_project_agent(payload)
-        return tool_result(
+        return helper_tool_result(
             summarize_write_result(
                 helper_name=canonical_name,
                 action_summary="Started an Underlord job to remove filler words.",
@@ -546,7 +1058,7 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
         project_id = arguments["project_id"]
         payload = {"project_id": project_id, "prompt": "Apply Studio Sound to the project audio."}
         if not arguments.get("confirm", False):
-            return tool_result(
+            return helper_tool_result(
                 build_write_dry_run_summary(
                     helper_name=canonical_name,
                     project_id=project_id,
@@ -555,9 +1067,9 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
                     request_payload=payload,
                 )
             )
-        client = require_api_client()
+        client = require_api_client(canonical_name)
         response = client.prompt_project_agent(payload)
-        return tool_result(
+        return helper_tool_result(
             summarize_write_result(
                 helper_name=canonical_name,
                 action_summary="Started an Underlord job to apply Studio Sound.",
@@ -578,7 +1090,7 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
         if media_type == "Video":
             payload["resolution"] = arguments.get("resolution", "1080p")
         if not arguments.get("confirm", False):
-            return tool_result(
+            return helper_tool_result(
                 build_write_dry_run_summary(
                     helper_name=canonical_name,
                     project_id=project_id,
@@ -588,9 +1100,9 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
                     request_payload=payload,
                 )
             )
-        client = require_api_client()
+        client = require_api_client(canonical_name)
         response = client.publish_project(payload)
-        return tool_result(
+        return helper_tool_result(
             summarize_write_result(
                 helper_name=canonical_name,
                 action_summary="Started a publish job for the project.",
@@ -599,7 +1111,7 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
             )
         )
 
-    client = require_api_client()
+    client = require_api_client(canonical_name)
 
     if canonical_name == "wait_for_job":
         wait_result = client.wait_for_job(
@@ -607,14 +1119,14 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
             interval_seconds=float(arguments.get("poll_interval_seconds", DEFAULT_POLL_INTERVAL_SECONDS)),
             timeout_seconds=float(arguments.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)),
         )
-        return tool_result(summarize_wait_for_job_result(wait_result))
+        return helper_tool_result(summarize_wait_for_job_result(wait_result))
 
     if canonical_name == "summarize_recent_jobs":
         params = {
             "project_id": arguments.get("project_id"),
             "limit": arguments.get("limit", 10),
         }
-        return tool_result(summarize_recent_jobs_result(client.list_jobs(params)))
+        return helper_tool_result(summarize_recent_jobs_result(client.list_jobs(params)))
 
     if canonical_name == "import_project_media":
         payload = client.import_project_media(arguments["payload"])
@@ -638,6 +1150,25 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
             "created_before": arguments.get("created_before"),
         }
         return tool_result(client.list_jobs(params))
+
+    if canonical_name == "list_projects":
+        params = {
+            "name": arguments.get("name"),
+            "folder_path": arguments.get("folder_path"),
+            "created_by": arguments.get("created_by"),
+            "created_after": arguments.get("created_after"),
+            "created_before": arguments.get("created_before"),
+            "updated_after": arguments.get("updated_after"),
+            "updated_before": arguments.get("updated_before"),
+            "sort": arguments.get("sort"),
+            "direction": arguments.get("direction"),
+            "cursor": arguments.get("cursor"),
+            "limit": arguments.get("limit"),
+        }
+        return tool_result(summarize_projects_result(client.list_projects(params)))
+
+    if canonical_name == "get_project":
+        return tool_result(client.get_project(arguments["project_id"]))
 
     if canonical_name == "get_job":
         return tool_result(client.get_job(arguments["job_id"]))
@@ -691,17 +1222,20 @@ def handle_request(message: dict[str, Any]) -> dict[str, Any] | None:
     if method == "tools/call":
         name = params.get("name")
         arguments = params.get("arguments", {})
+        canonical_name = TOOL_ALIASES.get(name, name)
         try:
             return success_response(message_id, execute_tool(name, arguments))
         except KeyError as exc:
+            result_builder = helper_tool_result if canonical_name in HELPER_TOOL_NAMES else tool_result
             return success_response(
                 message_id,
-                tool_result({"error": f"Missing required argument: {exc.args[0]}"}, is_error=True),
+                result_builder({"error": f"Missing required argument: {exc.args[0]}"}, is_error=True),
             )
         except DescriptApiError as exc:
+            result_builder = helper_tool_result if canonical_name in HELPER_TOOL_NAMES else tool_result
             return success_response(
                 message_id,
-                tool_result(
+                result_builder(
                     {"error": str(exc), "status_code": exc.status_code, "payload": exc.payload},
                     is_error=True,
                 ),

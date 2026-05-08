@@ -2,19 +2,21 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import os
 import stat
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 
-PLUGIN_VERSION = "5.0.0"
+PLUGIN_VERSION = "5.1.0"
 DEFAULT_BASE_URL = "https://descriptapi.com/v1"
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "descript-codex-plugin" / "config.json"
 TERMINAL_JOB_STATUSES = {
@@ -200,6 +202,13 @@ def _extract_first(payload: Any, keys: tuple[str, ...]) -> str | None:
     return None
 
 
+def infer_content_type(path: str | Path, explicit_content_type: str | None = None) -> str:
+    if explicit_content_type:
+        return explicit_content_type
+    guessed, _ = mimetypes.guess_type(str(path))
+    return guessed or "application/octet-stream"
+
+
 def _normalize_query_params(params: dict[str, Any] | None) -> dict[str, Any]:
     if not params:
         return {}
@@ -289,6 +298,13 @@ class DescriptApiClient:
         safe_job_id = quote(str(job_id), safe="")
         return self.request("DELETE", f"/jobs/{safe_job_id}")
 
+    def list_projects(self, params: dict[str, Any] | None = None) -> Any:
+        return self.request("GET", "/projects", params=params)
+
+    def get_project(self, project_id: str) -> Any:
+        safe_project_id = quote(str(project_id), safe="")
+        return self.request("GET", f"/projects/{safe_project_id}")
+
     def get_api_status(self) -> Any:
         return self.request("GET", "/status")
 
@@ -350,3 +366,47 @@ class DescriptApiClient:
                 pass
 
         return {"status_code": status_code, "raw_text": text}
+
+
+def upload_file_to_signed_url(
+    *,
+    upload_url: str,
+    file_path: str | Path,
+    content_type: str,
+    timeout_seconds: float = 300.0,
+) -> dict[str, Any]:
+    path = Path(file_path).expanduser()
+    file_size = path.stat().st_size
+    parsed = urlsplit(upload_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise DescriptApiError("Descript returned an invalid signed upload URL.")
+
+    connection_class = HTTPSConnection if parsed.scheme == "https" else HTTPConnection
+    target = urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+    headers = {
+        "Content-Type": content_type,
+        "Content-Length": str(file_size),
+        "User-Agent": f"descript-codex-plugin/{PLUGIN_VERSION}",
+    }
+
+    connection = connection_class(parsed.netloc, timeout=timeout_seconds)
+    try:
+        with path.open("rb") as handle:
+            connection.request("PUT", target, body=handle, headers=headers)
+        response = connection.getresponse()
+        body = response.read()
+    except OSError as exc:
+        raise DescriptApiError(f"Could not upload local file to Descript storage: {exc}") from exc
+    finally:
+        connection.close()
+
+    if response.status < 200 or response.status >= 300:
+        payload = DescriptApiClient._parse_response(body, response.getheader("Content-Type", ""), response.status)
+        raise DescriptApiError("Descript signed upload failed", status_code=response.status, payload=payload)
+
+    return {
+        "file_name": path.name,
+        "file_size": file_size,
+        "content_type": content_type,
+        "status_code": response.status,
+    }

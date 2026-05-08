@@ -2,7 +2,7 @@
 
 Date: 2026-04-04
 Owner: Daniel Green
-Status: v5 scope
+Status: v5.1 scope
 
 ## Summary
 
@@ -41,8 +41,11 @@ That fragmentation makes Codex usage awkward. Users need one plugin package that
 
 ## User Stories
 
-- As a Codex user, I want to ask Descript to import hosted media and optionally wait for completion.
+- As a Codex user, I want to ask Descript to import hosted or local media and optionally wait for completion.
+- As a Codex user, I want to find projects and inspect media/compositions before asking Underlord to edit.
 - As a Codex user, I want to run Underlord edits against an existing project from a plugin-local tool surface.
+- As a Codex user, I want help turning a vague Underlord request into a clear prompt with action, context, tone, format, and constraints.
+- As a Codex user, I want longer Descript workflows to behave like skills: intent and sequence first, API execution second, manual fallback always available.
 - As a Codex user, I want access to publish, published-project metadata, and import URL creation from the same plugin.
 - As a beginner, I want a wizard that explains OAuth vs token auth and helps me set up the token-backed bridge safely.
 - As a cautious user, I want the plugin docs to tell me which actions consume AI credits or media minutes before I run them.
@@ -56,10 +59,15 @@ That fragmentation makes Codex usage awkward. Users need one plugin package that
   - `descript_api_bridge` local stdio MCP server
 - Local bridge tools for the documented REST surface:
   - import media job
+  - direct local-file import helper
+  - Underlord prompt drafting helper
+  - structured custom Underlord edit helper
   - agent edit job
   - publish project media job
   - list jobs
   - get job
+  - list projects
+  - get project details
   - cancel job
   - get API status
   - get published project metadata

@@ -4,22 +4,25 @@ from __future__ import annotations
 import argparse
 import json
 import py_compile
-import select
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+import descript_api_mcp
 from descript_api_common import DescriptApiClient, DescriptApiError, load_api_token
+from descript_mcp_probe import McpBridgeProbe, McpProbeError
 
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
 EXPECTED_TOOLS = {
+    "draft_underlord_prompt",
     "import_media_url",
+    "import_local_file",
+    "run_underlord_prompt",
     "remove_filler_words",
     "apply_studio_sound",
     "publish_project_simple",
@@ -30,6 +33,8 @@ EXPECTED_TOOLS = {
     "publish_project",
     "list_jobs",
     "get_job",
+    "list_projects",
+    "get_project",
     "cancel_job",
     "get_api_status",
     "get_published_project",
@@ -44,7 +49,14 @@ PLUGIN_FACING_FILES = [
     PLUGIN_ROOT / ".mcp.json",
     REPO_ROOT / "docs" / "tutorials" / "beginner-setup.md",
     REPO_ROOT / "docs" / "tutorials" / "codex-recipes.md",
+    REPO_ROOT / "docs" / "product" / "review-bundle.md",
     PLUGIN_ROOT / "skills" / "descript-beginner-setup" / "SKILL.md",
+    PLUGIN_ROOT / "skills" / "descript-api-workflows" / "SKILL.md",
+    PLUGIN_ROOT / "skills" / "descript-codex-recipes" / "SKILL.md",
+]
+DOC_FILES_EXPECTING_HELPER_GUIDANCE = [
+    REPO_ROOT / "README.md",
+    REPO_ROOT / "docs" / "tutorials" / "codex-recipes.md",
     PLUGIN_ROOT / "skills" / "descript-api-workflows" / "SKILL.md",
     PLUGIN_ROOT / "skills" / "descript-codex-recipes" / "SKILL.md",
 ]
@@ -110,6 +122,13 @@ def validate_files_exist(manifest: dict[str, Any]) -> None:
         resolved = PLUGIN_ROOT / asset_path.removeprefix("./")
         if not resolved.exists():
             raise ValidationError(f"Missing asset: {resolved}")
+    screenshots = interface.get("screenshots", [])
+    if not isinstance(screenshots, list) or not screenshots:
+        raise ValidationError("plugin.json must define at least one screenshot")
+    for screenshot_path in screenshots:
+        resolved = PLUGIN_ROOT / str(screenshot_path).removeprefix("./")
+        if not resolved.exists():
+            raise ValidationError(f"Missing screenshot asset: {resolved}")
 
     skills_path = manifest.get("skills")
     if skills_path != "./skills/":
@@ -117,7 +136,14 @@ def validate_files_exist(manifest: dict[str, Any]) -> None:
     if not (PLUGIN_ROOT / "skills").exists():
         raise ValidationError("skills directory is missing")
 
-    for script_name in ("descript_api_common.py", "descript_api_mcp.py", "descript_setup_wizard.py", "validate_plugin.py"):
+    for script_name in (
+        "descript_api_common.py",
+        "descript_api_mcp.py",
+        "descript_mcp_probe.py",
+        "descript_live_read_check.py",
+        "descript_setup_wizard.py",
+        "validate_plugin.py",
+    ):
         if not (SCRIPTS_DIR / script_name).exists():
             raise ValidationError(f"Missing script: {script_name}")
 
@@ -133,83 +159,157 @@ def validate_no_placeholders() -> None:
             raise ValidationError(f"Placeholder text remains in {path}")
 
 
+def validate_tool_metadata() -> None:
+    seen_tool_names = set()
+    for tool in descript_api_mcp.TOOLS:
+        name = tool.get("name")
+        description = tool.get("description", "")
+        annotations = tool.get("annotations")
+
+        if name in seen_tool_names:
+            raise ValidationError(f"Duplicate MCP tool name detected: {name}")
+        seen_tool_names.add(name)
+
+        if not isinstance(annotations, dict):
+            raise ValidationError(f"{name} is missing annotations")
+        for hint_key in ("readOnlyHint", "openWorldHint", "destructiveHint"):
+            if not isinstance(annotations.get(hint_key), bool):
+                raise ValidationError(f"{name} is missing boolean annotation {hint_key}")
+
+        if name in descript_api_mcp.READ_ONLY_TOOL_NAMES:
+            expected = {"readOnlyHint": True, "openWorldHint": False, "destructiveHint": False}
+        elif name in descript_api_mcp.BOUNDED_WRITE_TOOL_NAMES:
+            expected = {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False}
+        elif name in descript_api_mcp.ADVANCED_TOOL_NAMES:
+            expected = {"readOnlyHint": False, "openWorldHint": True, "destructiveHint": True}
+        else:
+            raise ValidationError(f"{name} is not classified as read-only, bounded write, or advanced")
+
+        if annotations != expected:
+            raise ValidationError(f"{name} annotations do not match expected classification: {expected}")
+
+        if name not in descript_api_mcp.READ_ONLY_TOOL_NAMES and "Side effect:" not in description:
+            raise ValidationError(f"{name} description must state side effects explicitly")
+
+        if name in {
+            "import_media_url",
+            "import_local_file",
+            "run_underlord_prompt",
+            "remove_filler_words",
+            "apply_studio_sound",
+            "publish_project_simple",
+        }:
+            if "confirm=true" not in description:
+                raise ValidationError(f"{name} helper description must mention confirm=true approval flow")
+
+        if name == "raw_api_request":
+            if "Advanced" not in description or "Not recommended for normal users" not in description:
+                raise ValidationError("raw_api_request must be clearly labeled as advanced and discouraged")
+            if "raw API payloads" not in description:
+                raise ValidationError("raw_api_request must disclose that it may return raw API payloads")
+
+    if seen_tool_names != EXPECTED_TOOLS:
+        raise ValidationError("Bridge tool metadata does not match the expected documented tool set")
+
+
+def contains_sensitive_keys(value: Any) -> bool:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if descript_api_mcp.key_looks_sensitive(str(key)):
+                return True
+            if contains_sensitive_keys(item):
+                return True
+        return False
+    if isinstance(value, list):
+        return any(contains_sensitive_keys(item) for item in value)
+    return False
+
+
+def validate_output_minimization_policy() -> None:
+    wait_summary = descript_api_mcp.summarize_wait_for_job_result(
+        {
+            "job_id": "job-123",
+            "status": "running",
+            "timed_out": False,
+            "poll_attempts": 2,
+            "job": {
+                "project_id": "project-123",
+                "project_url": "https://example.com/project-123",
+                "request_id": "req-hidden",
+                "internal_account_id": "acct-hidden",
+                "headers": {"authorization": "Bearer secret"},
+                "result": {
+                    "agent_response": "Working",
+                    "debug_log": "hidden",
+                },
+            },
+        }
+    )
+    if contains_sensitive_keys(wait_summary["raw_job"]):
+        raise ValidationError("Helper wait_for_job output leaked banned sensitive/internal keys")
+
+    write_summary = descript_api_mcp.summarize_write_result(
+        helper_name="publish_project_simple",
+        action_summary="Started a publish job for the project.",
+        response_payload={
+            "project_id": "project-123",
+            "project_url": "https://example.com/project-123",
+            "request_id": "req-hidden",
+            "debug_info": "hidden",
+            "headers": {"authorization": "Bearer secret"},
+        },
+    )
+    if contains_sensitive_keys(write_summary["raw_response"]):
+        raise ValidationError("Helper write output leaked banned sensitive/internal keys")
+
+
+def validate_docs_positioning() -> None:
+    for path in DOC_FILES_EXPECTING_HELPER_GUIDANCE:
+        content = path.read_text(encoding="utf-8")
+        if "helper tool" not in content and "helper tools" not in content:
+            raise ValidationError(f"{path} must position helper tools as the default happy path")
+    readme_content = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    if "Advanced and unstable" not in readme_content:
+        raise ValidationError("README.md must clearly label raw_api_request as advanced and unstable")
+    if "docs/tutorials/beginner-setup.md" not in readme_content:
+        raise ValidationError("README.md must point users to the canonical beginner-setup tutorial")
+    beginner_tutorial = (REPO_ROOT / "docs" / "tutorials" / "beginner-setup.md").read_text(encoding="utf-8")
+    if "fully functional" not in beginner_tutorial.lower():
+        raise ValidationError("beginner-setup.md must define what fully functional means")
+    if "descript_live_read_check.py" not in beginner_tutorial:
+        raise ValidationError("beginner-setup.md must include the live-read proof command")
+    recipes_content = (REPO_ROOT / "docs" / "tutorials" / "codex-recipes.md").read_text(encoding="utf-8")
+    if "canonical setup" not in recipes_content.lower():
+        raise ValidationError("codex-recipes.md must defer setup guidance to the canonical tutorial")
+    review_bundle_content = (REPO_ROOT / "docs" / "product" / "review-bundle.md").read_text(encoding="utf-8")
+    if "What should not appear in output" not in review_bundle_content:
+        raise ValidationError("review-bundle.md must include output exclusion guidance")
+
+
 def compile_python_scripts() -> None:
     for path in sorted(SCRIPTS_DIR.glob("*.py")):
         py_compile.compile(str(path), doraise=True)
 
 
-def _write_message(stream, message: dict[str, Any]) -> None:
-    body = json.dumps(message).encode("utf-8")
-    stream.write(f"Content-Length: {len(body)}\r\n\r\n".encode("utf-8"))
-    stream.write(body)
-    stream.flush()
-
-
-def _read_message(stream, timeout_seconds: float = 5.0) -> dict[str, Any]:
-    ready, _, _ = select.select([stream], [], [], timeout_seconds)
-    if not ready:
-        raise ValidationError("Timed out waiting for MCP bridge response")
-
-    headers = {}
-    while True:
-        line = stream.readline()
-        if not line:
-            raise ValidationError("MCP bridge closed before returning a response")
-        if line in (b"\r\n", b"\n"):
-            break
-        key, _, value = line.decode("utf-8").partition(":")
-        headers[key.strip().lower()] = value.strip()
-
-    content_length = int(headers["content-length"])
-    payload = stream.read(content_length)
-    return json.loads(payload.decode("utf-8"))
-
-
 def run_bridge_smoke_test() -> None:
-    process = subprocess.Popen(
-        ["python3", "-u", str(SCRIPTS_DIR / "descript_api_mcp.py")],
-        cwd=PLUGIN_ROOT,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-
     try:
-        assert process.stdin is not None
-        assert process.stdout is not None
-
-        _write_message(
-            process.stdin,
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-03-26",
-                    "capabilities": {},
-                    "clientInfo": {"name": "validate_plugin", "version": "1.0.0"},
-                },
-            },
-        )
-        initialize_response = _read_message(process.stdout)
-        if initialize_response.get("result", {}).get("serverInfo", {}).get("name") != "descript-api-bridge":
-            raise ValidationError("Bridge initialize response is missing descript-api-bridge serverInfo")
-
-        _write_message(
-            process.stdin,
-            {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
-        )
-        _write_message(
-            process.stdin,
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-        )
-        tools_response = _read_message(process.stdout)
-        tool_names = {tool["name"] for tool in tools_response.get("result", {}).get("tools", [])}
+        with McpBridgeProbe(
+            plugin_root=PLUGIN_ROOT,
+            client_name="validate_plugin",
+            client_version="1.0.0",
+        ) as probe:
+            probe.expect_server_info("descript-api-bridge")
+            listed_tools = probe.list_tools()
+        tool_names = {tool["name"] for tool in listed_tools}
         if not EXPECTED_TOOLS.issubset(tool_names):
             raise ValidationError("Bridge tool list does not expose the full documented Descript API surface")
-    finally:
-        process.terminate()
-        process.wait(timeout=5)
+        for tool in listed_tools:
+            annotations = tool.get("annotations", {})
+            for hint_key in ("readOnlyHint", "openWorldHint", "destructiveHint"):
+                if not isinstance(annotations.get(hint_key), bool):
+                    raise ValidationError(f"Bridge tools/list is missing annotation {hint_key} for {tool.get('name')}")
+    except McpProbeError as exc:
+        raise ValidationError(str(exc)) from exc
 
 
 def check_official_mcp_reachability() -> None:
@@ -249,6 +349,9 @@ def main() -> int:
         _, manifest, _ = validate_json_files()
         validate_files_exist(manifest)
         validate_no_placeholders()
+        validate_tool_metadata()
+        validate_output_minimization_policy()
+        validate_docs_positioning()
         compile_python_scripts()
         print("Static validation passed.")
 

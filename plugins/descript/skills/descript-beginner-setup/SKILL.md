@@ -25,8 +25,11 @@ python3 plugins/descript/scripts/descript_setup_wizard.py setup
 
 3. If they want the full REST surface, tell them to create a Descript API token in Descript Settings -> API tokens and paste it into the wizard.
 4. Use helper tools first:
+   - `draft_underlord_prompt`
    - `summarize_recent_jobs`
    - `import_media_url`
+   - `import_local_file`
+   - `run_underlord_prompt`
    - `remove_filler_words`
    - `apply_studio_sound`
    - `publish_project_simple`
@@ -39,11 +42,18 @@ python3 plugins/descript/scripts/validate_plugin.py
 6. Recommend a safe first prompt:
    - `List my recent Descript jobs.`
    - `Explain which Descript surface you would use for this task and why.`
+   - `Draft an Underlord prompt for this editing task before running it.`
    - `Import this hosted video into Descript with confirm=true.`
+   - `Import this local media file into Descript with confirm=true.`
 
 ## Important Notes
 
 - The direct API bridge stores tokens outside the repo by default.
-- Imports require hosted or pre-signed URLs. Local file upload is not supported by the documented REST import flow.
+- Hosted imports require public or pre-signed URLs.
+- Local imports use `import_local_file`, which requests a signed upload URL and uploads one file after `confirm=true`.
 - Import, publish, and Underlord edit actions may consume media minutes or AI credits.
 - Beginner helper tools return dry-run summaries unless `confirm=true`.
+- Strong Underlord prompts include action, context, tone, format, and constraints.
+- In Descript or through the official MCP, attach relevant scenes, script selections, layers, project files, speakers, or timestamps as context when available.
+- The official MCP is still the preferred OAuth path; the local bridge is the token-backed completeness layer.
+- Advanced direct API tools and `raw_api_request` are not the recommended starting point for first-run users.

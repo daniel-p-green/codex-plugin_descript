@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +50,23 @@ class DescriptHelperTest(unittest.TestCase):
                 media_url="/tmp/video.mp4",
             )
 
+    def test_import_local_file_helper_builds_direct_upload_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            media_path = Path(temp_dir) / "clip.mp4"
+            media_path.write_bytes(b"test-media")
+
+            payload = self.module.build_import_local_file_payload(
+                project_id="project-123",
+                file_path=str(media_path),
+            )
+
+        self.assertEqual(payload["project_id"], "project-123")
+        media = payload["add_media"]["clip.mp4"]
+        self.assertEqual(media["content_type"], "video/mp4")
+        self.assertEqual(media["file_size"], len(b"test-media"))
+        self.assertNotIn("url", media)
+        self.assertEqual(payload["add_compositions"][0]["clips"], [{"media": "clip.mp4"}])
+
     def test_write_helper_returns_dry_run_summary_by_default(self) -> None:
         summary = self.module.build_write_dry_run_summary(
             helper_name="remove_filler_words",
@@ -59,6 +78,57 @@ class DescriptHelperTest(unittest.TestCase):
         self.assertFalse(summary["confirmed"])
         self.assertEqual(summary["next_step"], "Re-run with confirm=true to execute this Descript action.")
         self.assertIn("AI credits", summary["cost_notice"])
+
+    def test_underlord_prompt_builder_uses_descript_prompt_elements(self) -> None:
+        summary = self.module.summarize_underlord_prompt(
+            {
+                "action": "Turn this recording into 5 short clips",
+                "context": "for Instagram and TikTok",
+                "tone": "punchy and attention-grabbing",
+                "format": "vertical with bold captions",
+                "constraints": "30-60 seconds each and one key insight per clip",
+                "project_context": ["Speaker: Daniel", "Timestamp: 00:10:00-00:18:00"],
+                "iteration_note": "Keep captions, remove music if it feels too busy.",
+            }
+        )
+
+        prompt = summary["prompt"]
+        self.assertIn("Action: Turn this recording into 5 short clips", prompt)
+        self.assertIn("Context: for Instagram and TikTok", prompt)
+        self.assertIn("Tone: punchy and attention-grabbing", prompt)
+        self.assertIn("Format: vertical with bold captions", prompt)
+        self.assertIn("Constraints: 30-60 seconds each", prompt)
+        self.assertIn("Speaker: Daniel", prompt)
+        self.assertIn("Iteration note:", prompt)
+        self.assertIn("scenes", summary["underlord_context_tip"])
+
+    def test_tool_annotations_cover_every_tool(self) -> None:
+        expected_annotations = {
+            "draft_underlord_prompt": {"readOnlyHint": True, "openWorldHint": False, "destructiveHint": False},
+            "wait_for_job": {"readOnlyHint": True, "openWorldHint": False, "destructiveHint": False},
+            "summarize_recent_jobs": {"readOnlyHint": True, "openWorldHint": False, "destructiveHint": False},
+            "list_jobs": {"readOnlyHint": True, "openWorldHint": False, "destructiveHint": False},
+            "get_job": {"readOnlyHint": True, "openWorldHint": False, "destructiveHint": False},
+            "list_projects": {"readOnlyHint": True, "openWorldHint": False, "destructiveHint": False},
+            "get_project": {"readOnlyHint": True, "openWorldHint": False, "destructiveHint": False},
+            "get_api_status": {"readOnlyHint": True, "openWorldHint": False, "destructiveHint": False},
+            "get_published_project": {"readOnlyHint": True, "openWorldHint": False, "destructiveHint": False},
+            "import_media_url": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
+            "import_local_file": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
+            "run_underlord_prompt": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
+            "remove_filler_words": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
+            "apply_studio_sound": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
+            "publish_project_simple": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
+            "import_project_media": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
+            "prompt_project_agent": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
+            "publish_project": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
+            "cancel_job": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
+            "create_import_url": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
+            "raw_api_request": {"readOnlyHint": False, "openWorldHint": True, "destructiveHint": True},
+        }
+
+        actual = {tool["name"]: tool["annotations"] for tool in self.module.TOOLS}
+        self.assertEqual(actual, expected_annotations)
 
     def test_summarize_recent_jobs_formats_human_readable_items(self) -> None:
         result = self.module.summarize_recent_jobs_result(
@@ -79,6 +149,26 @@ class DescriptHelperTest(unittest.TestCase):
         self.assertEqual(result["jobs"][0]["job_id"], "job-1")
         self.assertEqual(result["jobs"][0]["state"], "running")
 
+    def test_summarize_projects_formats_project_items(self) -> None:
+        result = self.module.summarize_projects_result(
+            {
+                "data": [
+                    {
+                        "id": "project-123",
+                        "name": "Launch Video",
+                        "folder_path": "Clients/Acme",
+                        "created_at": "2026-05-08T12:00:00Z",
+                        "updated_at": "2026-05-08T13:00:00Z",
+                    }
+                ],
+                "pagination": {"next_cursor": "cursor-1"},
+            }
+        )
+
+        self.assertEqual(result["total_projects"], 1)
+        self.assertEqual(result["projects"][0]["project_id"], "project-123")
+        self.assertEqual(result["next_cursor"], "cursor-1")
+
     def test_import_media_url_tool_returns_dry_run_without_token(self) -> None:
         result = self.module.execute_tool(
             "import_media_url",
@@ -90,6 +180,50 @@ class DescriptHelperTest(unittest.TestCase):
 
         self.assertFalse(result["structuredContent"]["confirmed"])
         self.assertEqual(result["structuredContent"]["helper"], "import_media_url")
+
+    def test_import_local_file_tool_returns_dry_run_without_token(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            media_path = Path(temp_dir) / "clip.wav"
+            media_path.write_bytes(b"test-media")
+
+            result = self.module.execute_tool(
+                "import_local_file",
+                {
+                    "project_id": "project-123",
+                    "file_path": str(media_path),
+                },
+            )
+
+        self.assertFalse(result["structuredContent"]["confirmed"])
+        self.assertEqual(result["structuredContent"]["helper"], "import_local_file")
+        self.assertIn(result["structuredContent"]["request_preview"]["content_type"], {"audio/wav", "audio/x-wav"})
+
+    def test_draft_underlord_prompt_tool_is_read_only_without_token(self) -> None:
+        result = self.module.execute_tool(
+            "draft_underlord_prompt",
+            {
+                "action": "Summarize this into 60 seconds",
+                "tone": "clear and friendly",
+            },
+        )
+
+        self.assertIn("Action: Summarize this into 60 seconds", result["structuredContent"]["prompt"])
+        self.assertIn("Tone: clear and friendly", result["structuredContent"]["prompt"])
+
+    def test_run_underlord_prompt_tool_returns_dry_run_without_token(self) -> None:
+        result = self.module.execute_tool(
+            "run_underlord_prompt",
+            {
+                "project_id": "project-123",
+                "action": "Summarize this into 60 seconds",
+                "constraints": "Keep the captions, remove the music.",
+            },
+        )
+
+        self.assertFalse(result["structuredContent"]["confirmed"])
+        self.assertEqual(result["structuredContent"]["helper"], "run_underlord_prompt")
+        preview = result["structuredContent"]["request_preview"]
+        self.assertIn("Action: Summarize this into 60 seconds", preview["descript_request"]["prompt"])
 
     def test_remove_filler_words_tool_returns_dry_run_without_token(self) -> None:
         result = self.module.execute_tool(
@@ -123,6 +257,53 @@ class DescriptHelperTest(unittest.TestCase):
 
         self.assertFalse(result["structuredContent"]["confirmed"])
         self.assertEqual(result["structuredContent"]["helper"], "publish_project_simple")
+
+    def test_helper_output_minimization_strips_sensitive_fields(self) -> None:
+        summary = self.module.summarize_write_result(
+            helper_name="publish_project_simple",
+            action_summary="Started a publish job for the project.",
+            response_payload={
+                "project_id": "project-123",
+                "project_url": "https://example.com/project-123",
+                "request_id": "req-hidden",
+                "internal_account_id": "acct-hidden",
+                "headers": {"authorization": "Bearer secret"},
+                "debug_info": "hidden",
+            },
+        )
+
+        self.assertEqual(summary["raw_response"]["project_id"], "project-123")
+        self.assertNotIn("request_id", summary["raw_response"])
+        self.assertNotIn("internal_account_id", summary["raw_response"])
+        self.assertNotIn("headers", summary["raw_response"])
+        self.assertNotIn("debug_info", summary["raw_response"])
+
+    def test_helper_output_minimization_strips_signed_upload_urls(self) -> None:
+        summary = self.module.summarize_write_result(
+            helper_name="import_local_file",
+            action_summary="Started a direct-upload import job.",
+            response_payload={
+                "project_id": "project-123",
+                "upload_urls": {
+                    "clip.mp4": {
+                        "upload_url": "https://storage.example/upload?signed=true",
+                        "asset_id": "asset-123",
+                    }
+                },
+            },
+        )
+
+        self.assertNotIn("upload_urls", summary["raw_response"])
+
+    def test_require_api_client_error_is_tool_aware(self) -> None:
+        with patch.object(self.module, "load_api_token", return_value=None):
+            with self.assertRaises(self.module.DescriptApiError) as raised:
+                self.module.require_api_client("list_jobs")
+
+        message = str(raised.exception)
+        self.assertIn("`list_jobs` requires a Descript API token", message)
+        self.assertIn("descript_official", message)
+        self.assertNotIn("Bearer", message)
 
 
 if __name__ == "__main__":
