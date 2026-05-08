@@ -67,6 +67,48 @@ class DescriptHelperTest(unittest.TestCase):
         self.assertNotIn("url", media)
         self.assertEqual(payload["add_compositions"][0]["clips"], [{"media": "clip.mp4"}])
 
+    def test_signed_upload_uses_octet_stream_header(self) -> None:
+        class FakeResponse:
+            status = 200
+
+            def read(self) -> bytes:
+                return b""
+
+            def getheader(self, name: str, default: str = "") -> str:
+                return default
+
+        class FakeConnection:
+            requests = []
+
+            def __init__(self, host: str, timeout: float) -> None:
+                self.host = host
+                self.timeout = timeout
+
+            def request(self, method: str, target: str, body, headers: dict[str, str]) -> None:
+                self.requests.append({"method": method, "target": target, "headers": headers})
+                body.read()
+
+            def getresponse(self) -> FakeResponse:
+                return FakeResponse()
+
+            def close(self) -> None:
+                pass
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            media_path = Path(temp_dir) / "clip.mp4"
+            media_path.write_bytes(b"test-media")
+
+            with patch("descript_api_common.HTTPSConnection", FakeConnection):
+                result = self.module.upload_file_to_signed_url(
+                    upload_url="https://uploads.example.com/path?signature=abc",
+                    file_path=media_path,
+                    content_type="video/mp4",
+                )
+
+        self.assertEqual(FakeConnection.requests[0]["headers"]["Content-Type"], "application/octet-stream")
+        self.assertEqual(result["media_content_type"], "video/mp4")
+        self.assertEqual(result["upload_content_type"], "application/octet-stream")
+
     def test_write_helper_returns_dry_run_summary_by_default(self) -> None:
         summary = self.module.build_write_dry_run_summary(
             helper_name="remove_filler_words",
@@ -122,7 +164,7 @@ class DescriptHelperTest(unittest.TestCase):
             "import_project_media": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
             "prompt_project_agent": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
             "publish_project": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
-            "cancel_job": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
+            "cancel_job": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": True},
             "create_import_url": {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False},
             "raw_api_request": {"readOnlyHint": False, "openWorldHint": True, "destructiveHint": True},
         }
@@ -215,8 +257,10 @@ class DescriptHelperTest(unittest.TestCase):
             "run_underlord_prompt",
             {
                 "project_id": "project-123",
+                "composition_id": "composition-123",
                 "action": "Summarize this into 60 seconds",
                 "constraints": "Keep the captions, remove the music.",
+                "callback_url": "https://example.com/callback",
             },
         )
 
@@ -224,6 +268,29 @@ class DescriptHelperTest(unittest.TestCase):
         self.assertEqual(result["structuredContent"]["helper"], "run_underlord_prompt")
         preview = result["structuredContent"]["request_preview"]
         self.assertIn("Action: Summarize this into 60 seconds", preview["descript_request"]["prompt"])
+        self.assertEqual(preview["descript_request"]["composition_id"], "composition-123")
+        self.assertEqual(preview["descript_request"]["callback_url"], "https://example.com/callback")
+
+    def test_run_underlord_prompt_accepts_project_name(self) -> None:
+        result = self.module.execute_tool(
+            "run_underlord_prompt",
+            {
+                "project_name": "New Training Cut",
+                "action": "Turn this recording into a 12-18 minute training video.",
+            },
+        )
+
+        preview = result["structuredContent"]["request_preview"]
+        self.assertEqual(preview["descript_request"]["project_name"], "New Training Cut")
+
+    def test_run_underlord_prompt_requires_project_target(self) -> None:
+        with self.assertRaises(self.module.DescriptApiError):
+            self.module.execute_tool(
+                "run_underlord_prompt",
+                {
+                    "action": "Summarize this into 60 seconds",
+                },
+            )
 
     def test_remove_filler_words_tool_returns_dry_run_without_token(self) -> None:
         result = self.module.execute_tool(

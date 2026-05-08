@@ -19,6 +19,7 @@ from urllib.request import Request, urlopen
 PLUGIN_VERSION = "5.1.0"
 DEFAULT_BASE_URL = "https://descriptapi.com/v1"
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "descript-codex-plugin" / "config.json"
+SIGNED_UPLOAD_CONTENT_TYPE = "application/octet-stream"
 TERMINAL_JOB_STATUSES = {
     "canceled",
     "cancelled",
@@ -384,7 +385,7 @@ def upload_file_to_signed_url(
     connection_class = HTTPSConnection if parsed.scheme == "https" else HTTPConnection
     target = urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
     headers = {
-        "Content-Type": content_type,
+        "Content-Type": SIGNED_UPLOAD_CONTENT_TYPE,
         "Content-Length": str(file_size),
         "User-Agent": f"descript-codex-plugin/{PLUGIN_VERSION}",
     }
@@ -407,6 +408,7 @@ def upload_file_to_signed_url(
     return {
         "file_name": path.name,
         "file_size": file_size,
-        "content_type": content_type,
+        "media_content_type": content_type,
+        "upload_content_type": SIGNED_UPLOAD_CONTENT_TYPE,
         "status_code": response.status,
     }

@@ -35,6 +35,7 @@ Date: 2026-04-04
 ## 5. Prompt Underlord For Edits
 
 - User provides a project ID and an edit prompt.
+- User provides a composition ID when the edit should target a specific composition.
 - Codex drafts or structures the prompt around action, context, tone, format, and constraints.
 - Codex includes available project context references such as scenes, script selections, files, speakers, or timestamps.
 - Codex confirms the action may consume AI credits.

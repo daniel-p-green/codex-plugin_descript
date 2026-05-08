@@ -51,9 +51,9 @@ BOUNDED_WRITE_TOOL_NAMES = {
     "import_project_media",
     "prompt_project_agent",
     "publish_project",
-    "cancel_job",
     "create_import_url",
 }
+DESTRUCTIVE_TOOL_NAMES = {"cancel_job"}
 ADVANCED_TOOL_NAMES = {"raw_api_request"}
 HELPER_TOOL_NAMES = {
     "draft_underlord_prompt",
@@ -249,6 +249,9 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "project_id": {"type": "string"},
+                "project_name": {"type": "string"},
+                "composition_id": {"type": "string"},
+                "callback_url": {"type": "string"},
                 "action": {"type": "string"},
                 "context": {"type": "string"},
                 "tone": {"type": "string"},
@@ -264,7 +267,7 @@ TOOLS = [
                 "poll_interval_seconds": {"type": "number", "minimum": 0.25},
                 "timeout_seconds": {"type": "number", "minimum": 1},
             },
-            "required": ["project_id", "action"],
+            "required": ["action"],
             "additionalProperties": False,
         },
     ),
@@ -462,6 +465,7 @@ TOOLS = [
             "the in-flight job. Retry only if you intend to send another cancellation request."
         ),
         read_only=False,
+        destructive=True,
         input_schema={
             "type": "object",
             "properties": {"job_id": {"type": "string"}},
@@ -684,6 +688,19 @@ def summarize_underlord_prompt(arguments: dict[str, Any]) -> dict[str, Any]:
         ),
         "iteration_tip": "If the result is close, ask for a small adjustment; if it did too much, tell Underlord what to keep and what to remove.",
     }
+
+
+def build_underlord_agent_payload(arguments: dict[str, Any], prompt: str) -> dict[str, Any]:
+    payload = {"prompt": prompt}
+    for key in ("project_id", "project_name", "composition_id", "callback_url"):
+        value = arguments.get(key)
+        if isinstance(value, str) and value.strip():
+            payload[key] = value.strip()
+
+    if "project_id" not in payload and "project_name" not in payload:
+        raise DescriptApiError("run_underlord_prompt requires either project_id or project_name.")
+
+    return payload
 
 
 def build_write_dry_run_summary(
@@ -1005,12 +1022,12 @@ def execute_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
 
     if canonical_name == "run_underlord_prompt":
         prompt_summary = summarize_underlord_prompt(arguments)
-        payload = {"project_id": arguments["project_id"], "prompt": prompt_summary["prompt"]}
+        payload = build_underlord_agent_payload(arguments, prompt_summary["prompt"])
         if not arguments.get("confirm", False):
             return helper_tool_result(
                 build_write_dry_run_summary(
                     helper_name=canonical_name,
-                    project_id=arguments["project_id"],
+                    project_id=arguments.get("project_id"),
                     action_summary="Ask Underlord to run a custom edit using a structured prompt.",
                     wait_for_completion=bool(arguments.get("wait_for_completion", False)),
                     request_payload={

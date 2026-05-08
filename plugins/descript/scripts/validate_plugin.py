@@ -180,6 +180,8 @@ def validate_tool_metadata() -> None:
             expected = {"readOnlyHint": True, "openWorldHint": False, "destructiveHint": False}
         elif name in descript_api_mcp.BOUNDED_WRITE_TOOL_NAMES:
             expected = {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": False}
+        elif name in descript_api_mcp.DESTRUCTIVE_TOOL_NAMES:
+            expected = {"readOnlyHint": False, "openWorldHint": False, "destructiveHint": True}
         elif name in descript_api_mcp.ADVANCED_TOOL_NAMES:
             expected = {"readOnlyHint": False, "openWorldHint": True, "destructiveHint": True}
         else:

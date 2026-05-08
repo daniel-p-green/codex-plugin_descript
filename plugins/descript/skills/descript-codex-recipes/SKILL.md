@@ -17,6 +17,7 @@ Tell the user to describe the job they want done. The plugin should choose the r
 - Treat `raw_api_request` as advanced and unstable.
 - For Underlord edits, shape prompts with action, context, tone, format, and constraints.
 - Attach project context when available: scenes, script selections, layers, files, speakers, or timestamps.
+- Pass known API targets such as `composition_id` as fields, not only prompt text.
 - For longer Descript skills, describe the workflow sequence first, keep Underlord prompts self-contained, and offer manual app fallbacks.
 - For transcript cuts, show surrounding context and get approval before destructive edits.
 

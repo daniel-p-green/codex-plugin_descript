@@ -29,6 +29,7 @@ Use the Descript surfaces in this order:
 - The helper tools return dry-run summaries by default. Use `confirm=true` when the user has explicitly approved the write action.
 - For custom Underlord prompts, use Descript's prompt elements: action, context, tone, format, and constraints.
 - Add project context references when available: scenes, script selections, layers, project files, speakers, or timestamps.
+- Pass `composition_id`, `project_name`, and `callback_url` as fields when they are known; do not hide API targets in prompt prose.
 - For long workflows, describe intent and sequence; let the MCP/API tools handle exact calls and polling.
 - Keep each Underlord API prompt self-contained. Do not assume a prior multi-turn Underlord state.
 - Offer a manual Descript-app fallback for API-enabled steps.
@@ -60,7 +61,7 @@ Use the Descript surfaces in this order:
 1. Confirm the prompt and project ID
 2. Use `remove_filler_words` or `apply_studio_sound` if the task matches
 3. Use `draft_underlord_prompt` if the user's request is vague
-4. Use `run_underlord_prompt` for custom edits with action, context, tone, format, and constraints
+4. Use `run_underlord_prompt` for custom edits with action, context, tone, format, constraints, and the target `composition_id` when available
 5. Fall back to `prompt_project_agent` only when direct payload control is needed
 6. Poll with `wait_for_job` or `get_job` if needed
 
@@ -73,6 +74,12 @@ Use the Descript surfaces in this order:
 5. Send one complete Underlord instruction at a time
 6. Poll each job before continuing
 7. Tell the user which audio-quality details still need manual review in Descript
+
+### Cancellation
+
+1. Confirm the exact `job_id`
+2. Treat `cancel_job` as destructive because it attempts to stop an in-flight job
+3. Re-check job state after cancellation
 
 ### Publish flow
 

@@ -162,7 +162,7 @@ Use the canonical walkthrough in [`docs/tutorials/beginner-setup.md`](/Users/dan
 - `Use the Descript beginner setup skill and walk me through first-run setup.`
 - `List my recent Descript jobs and explain what is still running.`
 - `Draft an Underlord prompt to turn this podcast into 5 short vertical clips for TikTok.`
-- `Run an Underlord prompt on PROJECT_ID with action, context, tone, format, and constraints, using confirm=true.`
+- `Run an Underlord prompt on PROJECT_ID and COMPOSITION_ID with action, context, tone, format, and constraints, using confirm=true.`
 - `Import this hosted MP4 into Descript with confirm=true and wait for completion.`
 - `Import this local WAV into Descript with confirm=true and wait for completion.`
 - `Find projects with "podcast" in the name.`
@@ -191,6 +191,8 @@ Descript's help center recommends clear prompts built from the pieces that matte
 Use `draft_underlord_prompt` when the user is still shaping the request. Use `run_underlord_prompt` when they are ready to start a custom edit job on a project with `confirm=true`.
 
 When working through the official MCP or inside Descript, attach relevant project context when available: scenes, script selections, layers, project files, speakers, or timestamps. For complex edits, break the work into steps and iterate from the result.
+
+For `run_underlord_prompt`, prefer `project_id` plus `composition_id` when editing an existing composition. Use `project_name` only when creating a new project from an agent job. Use `callback_url` when another service needs a completion notification.
 
 ## Descript Public Skills
 
@@ -265,6 +267,7 @@ These are called out in the official docs and matter for plugin users:
 - Hosted URL imports require public or pre-signed URLs that Descript servers can download and that support HTTP Range requests.
 - Direct local-file import is supported through `import_local_file`, which first asks Descript for a signed upload URL, then uploads one local media file.
 - Import, publish, and AI edit operations can consume media minutes and AI credits.
+- Canceling a job is destructive; confirm the exact `job_id` before using `cancel_job`.
 - Tokens are scoped to a single Descript drive.
 - Job history is limited to 30 days.
 - `GET /status` is documented as work in progress and may return an error even though the endpoint exists.

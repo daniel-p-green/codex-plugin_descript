@@ -68,7 +68,7 @@ Describe the job you want done. The plugin should pick the right Descript surfac
 
    - `Import this hosted video into Descript with confirm=true and wait for completion.`
    - or `Import this local media file into Descript with confirm=true and wait for completion.`
-   - or `Run an Underlord prompt on PROJECT_ID with confirm=true using action, context, tone, format, and constraints.`
+   - or `Run an Underlord prompt on PROJECT_ID and COMPOSITION_ID with confirm=true using action, context, tone, format, and constraints.`
    - or `Remove filler words from project PROJECT_ID with confirm=true and wait for completion.`
 
 ## What Success Looks Like
@@ -140,6 +140,7 @@ Expected dry-run behavior:
 - Beginner bridge helpers return dry-run summaries unless `confirm=true`.
 - Better Underlord prompts usually include action, context, tone, format, and constraints.
 - Attach project context when available: scenes, script selections, layers, project files, speakers, or timestamps.
+- Target custom Underlord bridge jobs with `project_id` and, when relevant, `composition_id`.
 - The bridge stores tokens outside the repo by default.
 - The official MCP remains the preferred OAuth path; the token-backed bridge is the completeness layer.
 - Advanced direct API tools and `raw_api_request` are not the recommended starting point for beginners.

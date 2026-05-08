@@ -19,6 +19,8 @@ Keep the plugin packaging, validator, and user-facing docs aligned on one review
 - Dry-run behavior for helper write tools unless `confirm=true`
 - Underlord prompt guidance that reflects Descript's action, context, tone, format, and constraints pattern
 - Public Descript skills alignment: workflow intent first, MCP/API execution second, manual fallback available
+- Custom Underlord helper passes supported targeting fields directly, especially `composition_id`
+- `cancel_job` is presented as destructive
 - Practical limits around hosted media URLs, direct-upload signed URLs, drive-scoped tokens, and the partial `/status` endpoint
 
 ## What should not appear in output

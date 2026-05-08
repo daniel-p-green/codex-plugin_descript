@@ -45,6 +45,7 @@ That fragmentation makes Codex usage awkward. Users need one plugin package that
 - As a Codex user, I want to find projects and inspect media/compositions before asking Underlord to edit.
 - As a Codex user, I want to run Underlord edits against an existing project from a plugin-local tool surface.
 - As a Codex user, I want help turning a vague Underlord request into a clear prompt with action, context, tone, format, and constraints.
+- As a Codex user, I want custom Underlord jobs to pass project, composition, and callback fields as API payload fields rather than prompt prose.
 - As a Codex user, I want longer Descript workflows to behave like skills: intent and sequence first, API execution second, manual fallback always available.
 - As a Codex user, I want access to publish, published-project metadata, and import URL creation from the same plugin.
 - As a beginner, I want a wizard that explains OAuth vs token auth and helps me set up the token-backed bridge safely.

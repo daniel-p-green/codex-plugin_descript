@@ -51,7 +51,7 @@ Use [`docs/tutorials/beginner-setup.md`](/Users/danielgreen/Documents/GitHub/cod
 
 ### Run a custom Underlord edit
 
-- `Run an Underlord prompt on project PROJECT_ID with confirm=true: summarize this into 60 seconds, keep it friendly and professional, include captions, and focus on one key insight.`
+- `Run an Underlord prompt on project PROJECT_ID and composition COMPOSITION_ID with confirm=true: summarize this into 60 seconds, keep it friendly and professional, include captions, and focus on one key insight.`
 
 ### Remove filler words
 
@@ -98,6 +98,13 @@ Use Descript's own prompt pattern:
 - Constraints: length, sections to remove, things to avoid, brand rules
 
 Attach project context when available through Descript or the official MCP: scenes, selected script passages, layers, files, speakers, or timestamps. If the first result is close, ask for a small adjustment. If it did too much, say what to keep and what to remove.
+
+When calling the local bridge, pass supported targeting fields directly instead of burying them in the prompt:
+
+- `project_id`: existing project target
+- `composition_id`: existing composition target
+- `project_name`: new project target
+- `callback_url`: completion callback for external systems
 
 ## Workflow Skill Pattern
 
